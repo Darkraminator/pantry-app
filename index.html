@@ -346,24 +346,84 @@
   }
   .ingredient-line .have { color: var(--ink); }
   .ingredient-line .missing { color: var(--tomato); text-decoration: underline dotted; text-underline-offset: 3px; }
-  .recipe-card details {
+  .recipe-card { cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
+  .recipe-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px var(--shadow); }
+  .recipe-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .view-link {
     margin-top: 0.2rem;
     font-size: 0.87rem;
+    font-weight: 700;
+    color: var(--accent);
   }
-  .recipe-card summary {
-    cursor: pointer;
-    color: var(--herb-dark);
+  .view-link::after { content: " \203A"; }
+
+  .recipe-page {
+    --accent: var(--herb);
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 1.6rem 1.5rem 5rem;
+  }
+  .recipe-page[hidden] { display: none; }
+  .back-btn {
+    background: none;
+    border: 1.5px solid var(--ink);
+    color: var(--ink);
+    font-family: 'Karla', sans-serif;
+    font-size: 0.85rem;
     font-weight: 600;
-    list-style: none;
+    padding: 0.45rem 0.85rem;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    margin-bottom: 1.6rem;
   }
-  .recipe-card summary::-webkit-details-marker { display: none; }
-  .recipe-card summary::after { content: " ›"; }
-  .recipe-card details[open] summary::after { content: " ⌄"; }
-  .recipe-card ol {
-    margin: 0.5rem 0 0;
-    padding-left: 1.1rem;
-    color: var(--ink-soft);
-    line-height: 1.5;
+  .back-btn:hover { background: var(--paper-dim); }
+  .back-btn:focus-visible { outline: 2px solid var(--herb); outline-offset: 2px; }
+  .recipe-hero { border-top: 8px solid var(--accent); padding-top: 1.3rem; }
+  .recipe-page h1 {
+    font-size: clamp(2rem, 5.5vw, 2.9rem);
+    line-height: 1.08;
+    margin-bottom: 0.8rem;
+  }
+  .recipe-page .recipe-meta { font-size: 0.85rem; margin-bottom: 1.3rem; }
+  .recipe-page .cuisine-chip { font-size: 0.8rem; }
+  .recipe-status {
+    font-size: 0.95rem; font-weight: 600;
+    padding: 0.7rem 0.95rem; border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--ink);
+  }
+  .recipe-page h2 {
+    font-size: 1.35rem;
+    margin: 2rem 0 0.8rem;
+    padding-bottom: 0.45rem;
+    border-bottom: 2px solid var(--accent);
+  }
+  .ing-list { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 1.8rem; }
+  @media (max-width: 520px) { .ing-list { columns: 1; } }
+  .ing-list li {
+    break-inside: avoid; padding: 0.4rem 0; font-size: 1rem;
+    display: flex; gap: 0.55rem; align-items: baseline;
+    text-transform: capitalize;
+  }
+  .ing-list li::before { content: "\2713"; color: var(--herb); font-weight: 700; }
+  .ing-list li.missing { color: var(--tomato); }
+  .ing-list li.missing::before { content: "+"; color: var(--tomato); }
+  .step-list { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+  .step-list li {
+    counter-increment: step;
+    display: flex; gap: 1rem; align-items: flex-start;
+    padding: 1rem 0; border-top: 1px solid var(--line);
+    line-height: 1.6; font-size: 1.05rem;
+  }
+  .step-list li:first-child { border-top: none; }
+  .step-list li::before {
+    content: counter(step);
+    flex: 0 0 auto;
+    width: 32px; height: 32px; border-radius: 50%;
+    background: var(--accent); color: #fffdf7;
+    font-weight: 700; font-size: 0.9rem;
+    display: flex; align-items: center; justify-content: center;
+    margin-top: 0.1rem;
   }
 
   .no-match {
@@ -454,6 +514,8 @@
     </section>
   </div>
 </div>
+
+<main class="recipe-page" id="recipePage" hidden></main>
 
 <script>
 (function(){
@@ -906,22 +968,121 @@
       });
       card.appendChild(line);
 
-      var details = document.createElement("details");
-      var summary = document.createElement("summary");
-      summary.textContent = "Steps";
-      details.appendChild(summary);
-      var ol = document.createElement("ol");
-      r.steps.forEach(function(step){
-        var li = document.createElement("li");
-        li.textContent = step;
-        ol.appendChild(li);
-      });
-      details.appendChild(ol);
-      card.appendChild(details);
+      var viewLink = document.createElement("div");
+      viewLink.className = "view-link";
+      viewLink.textContent = "View recipe";
+      card.appendChild(viewLink);
+
+      card.setAttribute("role", "button");
+      card.setAttribute("tabindex", "0");
+      card.setAttribute("aria-label", "Open recipe: " + r.name);
+      (function(recipe, score, cardEl){
+        cardEl.addEventListener("click", function(){ openRecipe(recipe); });
+        cardEl.addEventListener("keydown", function(e){
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRecipe(recipe); }
+        });
+      })(r, s, card);
 
       recipeGrid.appendChild(card);
     });
   }
+
+  // ---------- Recipe page (its own screen, addressed as #/recipe/<name>) ----------
+  var mainWrap = document.querySelector(".wrap");
+  var recipePage = document.getElementById("recipePage");
+  var listScrollY = 0;
+  var cameFromList = false;
+  var APP_TITLE = document.title;
+
+  function slugify(name){
+    return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  }
+
+  function openRecipe(r){
+    listScrollY = window.scrollY;
+    cameFromList = true;
+    location.hash = "#recipe-" + slugify(r.name);
+  }
+
+  function goBack(){
+    if (cameFromList) {
+      history.back();
+    } else {
+      history.replaceState(null, "", location.pathname + location.search);
+      route();
+    }
+  }
+
+  function buildRecipePage(r){
+    var s = scoreRecipe(r);
+    recipePage.innerHTML = "";
+    recipePage.style.setProperty("--accent", s.missing.length === 0 ? "var(--herb)" : accentFor(r.name));
+
+    var back = document.createElement("button");
+    back.type = "button"; back.className = "back-btn"; back.id = "backBtn";
+    back.textContent = "\u2190 Back to recipes";
+    back.addEventListener("click", goBack);
+    recipePage.appendChild(back);
+
+    var hero = document.createElement("div");
+    hero.className = "recipe-hero";
+    var h1 = document.createElement("h1"); h1.textContent = r.name; hero.appendChild(h1);
+
+    var meta = document.createElement("div"); meta.className = "recipe-meta";
+    var chip = document.createElement("span"); chip.className = "cuisine-chip"; chip.textContent = r.cuisine; meta.appendChild(chip);
+    var t = document.createElement("span"); t.textContent = r.time; meta.appendChild(t);
+    if (r.tags.length) { var tg = document.createElement("span"); tg.textContent = r.tags.join(" \u00B7 "); meta.appendChild(tg); }
+    hero.appendChild(meta);
+
+    var status = document.createElement("div"); status.className = "recipe-status";
+    status.textContent = s.missing.length === 0
+      ? "You have everything you need."
+      : "You have " + s.have + " of " + s.total + " ingredients. Still needed: " + s.missing.join(", ") + ".";
+    hero.appendChild(status);
+    recipePage.appendChild(hero);
+
+    var h2a = document.createElement("h2"); h2a.textContent = "Ingredients"; recipePage.appendChild(h2a);
+    var ul = document.createElement("ul"); ul.className = "ing-list";
+    r.ingredients.forEach(function(ing){
+      var li = document.createElement("li");
+      if (s.missing.indexOf(ing) !== -1) li.className = "missing";
+      li.textContent = ing;
+      ul.appendChild(li);
+    });
+    recipePage.appendChild(ul);
+
+    var h2b = document.createElement("h2"); h2b.textContent = "How to make it"; recipePage.appendChild(h2b);
+    var ol = document.createElement("ol"); ol.className = "step-list";
+    r.steps.forEach(function(step){
+      var li = document.createElement("li"); li.textContent = step; ol.appendChild(li);
+    });
+    recipePage.appendChild(ol);
+  }
+
+  function route(){
+    var m = location.hash.match(/^#recipe-(.+)$/);
+    var recipe = null;
+    if (m) {
+      var slug = decodeURIComponent(m[1]);
+      for (var i = 0; i < RECIPES.length; i++) {
+        if (slugify(RECIPES[i].name) === slug) { recipe = RECIPES[i]; break; }
+      }
+    }
+    if (recipe) {
+      buildRecipePage(recipe);
+      mainWrap.hidden = true;
+      recipePage.hidden = false;
+      document.title = recipe.name + " \u00B7 " + APP_TITLE;
+      window.scrollTo(0, 0);
+      var b = document.getElementById("backBtn"); if (b) b.focus({preventScroll: true});
+    } else {
+      recipePage.hidden = true;
+      mainWrap.hidden = false;
+      document.title = APP_TITLE;
+      window.scrollTo(0, listScrollY);
+    }
+  }
+  window.addEventListener("hashchange", route);
 
   function render(){
     renderPantry();
@@ -995,6 +1156,7 @@
   loadPantry();
   populateCuisines();
   render();
+  route();
 })();
 </script>
 </body>
